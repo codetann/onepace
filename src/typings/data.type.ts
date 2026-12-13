@@ -18,9 +18,16 @@ export interface Episode {
   metadata?: JellyfinItem;
   video?: {
     url: string;
-    info: JellyfinPlaybackInfoResponse;
+    info?: JellyfinPlaybackInfoResponse;
   };
   subtitles?: SubtitleTrackInfo[];
+  offline?: {
+    isOfflinePlayback: boolean;
+    posterUrl?: string;
+    sizeBytes: number;
+    downloadedAt: number;
+    playbackPositionTicks?: number;
+  };
   length: string;
 }
 

@@ -13,10 +13,20 @@ import {
   BiShield,
   BiHistory,
   BiTrash,
+  BiCloudDownload,
+  BiHdd,
+  BiRightArrowAlt,
 } from "react-icons/bi";
 import { MdSubtitles } from "react-icons/md";
+import { useNavigate } from "react-router";
 import { useDataContext } from "@/context/DataContext";
-import { useTheme, useSubtitleSettings, type SubtitleSize } from "@/hooks";
+import {
+  useTheme,
+  useSubtitleSettings,
+  useDownloadsStore,
+  type SubtitleSize,
+} from "@/hooks";
+import { formatBytes } from "@/utils/offlineStorage";
 import { jellyfinClient } from "@/api/jellyfin";
 
 interface SettingsModalProps {
@@ -32,9 +42,25 @@ export default function SettingsModal({
   const { theme, toggleTheme } = useTheme();
   const { subtitleSize, setSubtitleSize, subtitleSizeOptions } =
     useSubtitleSettings();
+  const navigate = useNavigate();
+  const downloads = useDownloadsStore((s) => s.downloads);
+  const activeDownloads = useDownloadsStore((s) => s.activeDownloads);
+  const storageEstimate = useDownloadsStore((s) => s.storageEstimate);
+  const clearAllDownloads = useDownloadsStore((s) => s.clearAllDownloads);
 
-  const [activeSection, setActiveSection] = useState<"account" | "preferences">(
-    "account",
+  const [activeSection, setActiveSection] = useState<
+    "account" | "preferences" | "downloads"
+  >("account");
+  const [confirmClearDownloads, setConfirmClearDownloads] = useState(false);
+  const [isClearingDownloads, setIsClearingDownloads] = useState(false);
+
+  const downloadedList = Object.values(downloads);
+  const activeDownloadCount = Object.values(activeDownloads).filter(
+    (d) => d.status !== "error",
+  ).length;
+  const totalOfflineBytes = downloadedList.reduce(
+    (sum, item) => sum + (item.sizeBytes || 0),
+    0,
   );
 
   // Login form state (for logged out user)
@@ -213,6 +239,19 @@ export default function SettingsModal({
                 >
                   <BiCog className="size-4 shrink-0" />
                   <span>Preferences</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setActiveSection("downloads")}
+                  className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition-colors cursor-pointer text-left ${
+                    activeSection === "downloads"
+                      ? "bg-accent text-accent-foreground font-semibold shadow-xs"
+                      : "text-muted hover:text-foreground hover:bg-default-100/70"
+                  }`}
+                >
+                  <BiCloudDownload className="size-4 shrink-0" />
+                  <span>Downloads</span>
                 </button>
               </div>
 
@@ -484,7 +523,7 @@ export default function SettingsModal({
                       </div>
                     )}
                   </div>
-                ) : (
+                ) : activeSection === "preferences" ? (
                   /* ── PREFERENCES SECTION ── */
                   <div className="flex flex-col gap-4">
                     <div className="pb-2 border-b border-default-100">
@@ -568,6 +607,121 @@ export default function SettingsModal({
                             </option>
                           ))}
                         </select>
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  /* ── DOWNLOADS SECTION ── */
+                  <div className="flex flex-col gap-4">
+                    <div className="pb-2 border-b border-default-100">
+                      <h4 className="text-sm font-semibold text-foreground">
+                        Offline Downloads
+                      </h4>
+                      <p className="text-xs text-muted">
+                        Manage locally saved episodes and browser storage.
+                      </p>
+                    </div>
+
+                    <div className="divide-y divide-default-100">
+                      {/* Storage Overview Row */}
+                      <div className="py-3 flex items-center justify-between gap-4">
+                        <div className="flex flex-col">
+                          <span className="text-sm font-medium text-foreground flex items-center gap-1.5">
+                            <BiHdd className="size-4 text-accent" /> Local Storage
+                          </span>
+                          <span className="text-xs text-muted">
+                            {formatBytes(totalOfflineBytes)} across{" "}
+                            {downloadedList.length}{" "}
+                            {downloadedList.length === 1
+                              ? "episode"
+                              : "episodes"}
+                            {activeDownloadCount > 0
+                              ? ` · ${activeDownloadCount} downloading`
+                              : ""}
+                          </span>
+                          {storageEstimate?.supported &&
+                            storageEstimate.quota > 0 && (
+                              <span className="text-[11px] text-muted mt-0.5">
+                                Browser quota:{" "}
+                                {formatBytes(storageEstimate.usage)} /{" "}
+                                {formatBytes(storageEstimate.quota)}
+                              </span>
+                            )}
+                        </div>
+                        <Button
+                          variant="primary"
+                          size="sm"
+                          className="cursor-pointer shrink-0 text-xs flex items-center gap-1"
+                          onPress={() => {
+                            onOpenChange(false);
+                            navigate("/downloads");
+                          }}
+                        >
+                          Manage <BiRightArrowAlt className="size-4" />
+                        </Button>
+                      </div>
+
+                      {/* Clear All Downloads Row */}
+                      <div className="py-3 flex flex-col gap-2">
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="flex flex-col">
+                            <span className="text-sm font-medium text-foreground flex items-center gap-1.5">
+                              <BiTrash className="size-4 text-danger" /> Clear
+                              Offline Data
+                            </span>
+                            <span className="text-xs text-muted">
+                              Remove all downloaded episodes and cached
+                              subtitles from this device.
+                            </span>
+                          </div>
+
+                          {!confirmClearDownloads && (
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              isDisabled={
+                                downloadedList.length === 0 &&
+                                activeDownloadCount === 0
+                              }
+                              className="text-danger hover:bg-danger/10 border-danger/20 cursor-pointer shrink-0 text-xs flex items-center gap-1"
+                              onPress={() => setConfirmClearDownloads(true)}
+                            >
+                              <BiTrash className="size-3.5" /> Clear All
+                            </Button>
+                          )}
+                        </div>
+
+                        {confirmClearDownloads && (
+                          <div className="flex items-center gap-2 pt-1">
+                            <Button
+                              variant="primary"
+                              size="sm"
+                              className="bg-danger text-white cursor-pointer text-xs"
+                              isDisabled={isClearingDownloads}
+                              onPress={async () => {
+                                setIsClearingDownloads(true);
+                                try {
+                                  await clearAllDownloads();
+                                  setConfirmClearDownloads(false);
+                                } finally {
+                                  setIsClearingDownloads(false);
+                                }
+                              }}
+                            >
+                              {isClearingDownloads
+                                ? "Clearing..."
+                                : "Yes, Delete All Downloads"}
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              className="cursor-pointer text-xs"
+                              onPress={() => setConfirmClearDownloads(false)}
+                            >
+                              Cancel
+                            </Button>
+                          </div>
+                        )}
                       </div>
                     </div>
                   </div>

@@ -1,16 +1,19 @@
-import { Episodes, Layout, VideoPlayer } from "@/components";
+import { EpisodeDownloadButton, Episodes, Layout, VideoPlayer } from "@/components";
 import { Breadcrumbs, Button, Chip, Spinner } from "@heroui/react";
 import {
   BiBook,
   BiCheck,
   BiChevronLeft,
   BiChevronRight,
+  BiCloudDownload,
   BiTv,
+  BiWifiOff,
 } from "react-icons/bi";
 import { motion } from "framer-motion";
-import { getArcBackground } from "@/utils";
+import { getArcBackground, offlineStorage } from "@/utils";
 import { jellyfinClient } from "@/api/jellyfin/client";
 import { useDataContext } from "@/context";
+import { useDownloadsStore } from "@/hooks/useDownloads";
 import { useParams } from "react-router";
 import { DATA } from "@/data/data";
 import type { Arc, Episode } from "@/typings";
@@ -30,6 +33,7 @@ export default function EpisodePage() {
     isEpisodePlayed,
     toggleEpisodePlayed,
   } = useDataContext();
+  const isOnline = useDownloadsStore((s) => s.isOnline);
 
   const parsedArcId = parseInt(arcId || "0", 10);
   const parsedEpisodeId = parseInt(episodeId || "0", 10);
@@ -118,6 +122,7 @@ export default function EpisodePage() {
     currentEpisode.metadata?.UserData?.Played ??
       isEpisodePlayed(currentArc.id, currentEpisode.id),
   );
+  const isOfflinePlayback = Boolean(episode?.offline?.isOfflinePlayback);
 
   return (
     <Layout>
@@ -175,16 +180,50 @@ export default function EpisodePage() {
                 subtitle={currentArc.title}
                 autoPlay
                 initialPlaybackPositionTicks={
-                  episode.metadata?.UserData?.PlaybackPositionTicks
+                  episode.metadata?.UserData?.PlaybackPositionTicks ??
+                  episode.offline?.playbackPositionTicks
                 }
                 poster={
-                  episode.metadata?.Id
-                    ? jellyfinClient.getItemImageUrl(episode.metadata.Id)
+                  episode.offline?.posterUrl
+                    ? episode.offline.posterUrl
+                    : episode.metadata?.Id
+                      ? jellyfinClient.getItemImageUrl(episode.metadata.Id)
+                      : undefined
+                }
+                onPositionSave={
+                  isOfflinePlayback
+                    ? (ticks) => {
+                        void offlineStorage.updatePlaybackPosition(
+                          currentArc.id,
+                          currentEpisode.id,
+                          ticks,
+                        );
+                      }
                     : undefined
                 }
                 onNextEpisode={nextTargetTitle ? handleNextEpisode : undefined}
                 nextEpisodeTitle={nextTargetTitle}
               />
+            ) : !isOnline && !isLoadingEpisode ? (
+              <div className="relative w-full aspect-video bg-zinc-950 flex flex-col items-center justify-center gap-3 px-6 text-center">
+                <BiWifiOff className="size-10 text-warning" />
+                <p className="text-white text-base font-semibold">
+                  You&apos;re offline
+                </p>
+                <p className="text-white/60 text-sm max-w-md">
+                  This episode hasn&apos;t been downloaded for offline viewing.
+                  You can watch any episodes you&apos;ve already saved in
+                  Downloads.
+                </p>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  className="mt-1 cursor-pointer"
+                  onPress={() => navigate("/downloads")}
+                >
+                  <BiCloudDownload className="size-4" /> Go to Downloads
+                </Button>
+              </div>
             ) : (
               <div className="relative w-full aspect-video bg-zinc-950 flex flex-col items-center justify-center gap-3">
                 <Spinner size="lg" color="accent" />
@@ -269,6 +308,18 @@ export default function EpisodePage() {
                         <BiCheck /> Mark as watched
                       </Button>
                     )}
+
+                    {isOfflinePlayback && (
+                      <Chip size="sm" color="success" variant="secondary" className="gap-1 text-xs">
+                        <BiCloudDownload className="size-3.5" /> Offline Copy
+                      </Chip>
+                    )}
+
+                    <EpisodeDownloadButton
+                      arc={currentArc}
+                      episode={currentEpisode}
+                      variant="labeled"
+                    />
                   </div>
 
                   <p className="text-muted text-sm max-w-2xl sm:max-w-none w-full">

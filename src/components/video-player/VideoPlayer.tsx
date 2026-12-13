@@ -187,6 +187,8 @@ export interface VideoPlayerProps {
   nextEpisodeTitle?: string;
   /** Subtitle tracks (sidecar or embedded). If omitted, extracted automatically from playbackInfo. */
   subtitles?: SubtitleTrackInfo[];
+  /** Optional callback to persist playback position locally (e.g. for offline episodes). */
+  onPositionSave?: (positionTicks: number) => void;
 }
 
 interface SkipFeedbackState {
@@ -224,8 +226,11 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
   onNextEpisode,
   nextEpisodeTitle,
   subtitles,
+  onPositionSave,
 }) => {
   const jellyfinMediaSourceId = playbackInfo?.MediaSources?.[0]?.Id;
+  const onPositionSaveRef = useRef(onPositionSave);
+  onPositionSaveRef.current = onPositionSave;
 
   const videoRef = useRef<WebKitVideoElement>(null);
   const previewVideoRef = useRef<HTMLVideoElement>(null);
@@ -234,6 +239,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
   const hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const tapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastTapRegionRef = useRef<"left" | "center" | "right" | null>(null);
+  const lastPointerTypeRef = useRef<string>("mouse");
   const playContextRef = useRef({ playbackInfo, jellyfinItemId, src });
   playContextRef.current = { playbackInfo, jellyfinItemId, src };
   const progressIntervalRef = useRef(playbackProgressIntervalMs);
@@ -402,17 +408,19 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
 
       const activeSession = activeJellyfinSessionRef.current;
       if (activeSession) {
-        void jellyfinClient.reportPlaybackProgress({
-          PlaySessionId: activeSession.playSessionId,
-          ItemId: activeSession.itemId,
-          MediaSourceId: activeSession.mediaSourceId,
-          PositionTicks: jellyfinSecondsToTicks(v.currentTime),
-          IsPaused: v.paused,
-          IsMuted: v.muted,
-          VolumeLevel: Math.round(v.volume * 100),
-          CanSeek: Number.isFinite(v.duration) && v.duration > 0,
-          SubtitleStreamIndex: index,
-        });
+        void jellyfinClient
+          .reportPlaybackProgress({
+            PlaySessionId: activeSession.playSessionId,
+            ItemId: activeSession.itemId,
+            MediaSourceId: activeSession.mediaSourceId,
+            PositionTicks: jellyfinSecondsToTicks(v.currentTime),
+            IsPaused: v.paused,
+            IsMuted: v.muted,
+            VolumeLevel: Math.round(v.volume * 100),
+            CanSeek: Number.isFinite(v.duration) && v.duration > 0,
+            SubtitleStreamIndex: index,
+          })
+          .catch(() => {});
       }
     },
     [availableSubtitles],
@@ -870,13 +878,15 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
         prev.itemId !== nextItem ||
         prev.mediaSourceId !== nextMs)
     ) {
-      void jellyfinClient.reportPlaybackStopped({
-        PlaySessionId: prev.playSessionId,
-        ItemId: prev.itemId,
-        MediaSourceId: prev.mediaSourceId,
-        PositionTicks: jellyfinLastPositionTicksRef.current,
-        Played: false,
-      });
+      void jellyfinClient
+        .reportPlaybackStopped({
+          PlaySessionId: prev.playSessionId,
+          ItemId: prev.itemId,
+          MediaSourceId: prev.mediaSourceId,
+          PositionTicks: jellyfinLastPositionTicksRef.current,
+          Played: false,
+        })
+        .catch(() => {});
       activeJellyfinSessionRef.current = null;
     }
 
@@ -1270,8 +1280,12 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
 
   const resetHideTimer = useCallback(() => {
     setShowControls(true);
-    if (!hasStarted) return;
-    if (hideTimer.current) clearTimeout(hideTimer.current);
+    if (hideTimer.current) {
+      clearTimeout(hideTimer.current);
+      hideTimer.current = null;
+    }
+    // On touch devices, controls stay visible until the user taps again.
+    if (!hasStarted || lastPointerTypeRef.current !== "mouse") return;
     hideTimer.current = setTimeout(() => {
       if (videoRef.current && !videoRef.current.paused) {
         setShowControls(false);
@@ -1631,15 +1645,17 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
     const sendProgress = () => {
       const base = basePayload();
       if (!base) return;
-      void jellyfinClient.reportPlaybackProgress({
-        ...base,
-        PositionTicks: jellyfinSecondsToTicks(v.currentTime),
-        IsPaused: v.paused,
-        IsMuted: v.muted,
-        VolumeLevel: Math.round(v.volume * 100),
-        CanSeek: Number.isFinite(v.duration) && v.duration > 0,
-        SubtitleStreamIndex: activeSubtitleIndexRef.current,
-      });
+      void jellyfinClient
+        .reportPlaybackProgress({
+          ...base,
+          PositionTicks: jellyfinSecondsToTicks(v.currentTime),
+          IsPaused: v.paused,
+          IsMuted: v.muted,
+          VolumeLevel: Math.round(v.volume * 100),
+          CanSeek: Number.isFinite(v.duration) && v.duration > 0,
+          SubtitleStreamIndex: activeSubtitleIndexRef.current,
+        })
+        .catch(() => {});
     };
 
     const sendStarted = () => {
@@ -1652,37 +1668,46 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
         itemId: base.ItemId,
         mediaSourceId: base.MediaSourceId,
       };
-      void jellyfinClient.reportPlaybackStarted({
-        ...base,
-        PositionTicks: jellyfinSecondsToTicks(v.currentTime),
-        IsPaused: v.paused,
-        IsMuted: v.muted,
-        VolumeLevel: Math.round(v.volume * 100),
-        CanSeek: Number.isFinite(v.duration) && v.duration > 0,
-        SubtitleStreamIndex: activeSubtitleIndexRef.current,
-      });
+      void jellyfinClient
+        .reportPlaybackStarted({
+          ...base,
+          PositionTicks: jellyfinSecondsToTicks(v.currentTime),
+          IsPaused: v.paused,
+          IsMuted: v.muted,
+          VolumeLevel: Math.round(v.volume * 100),
+          CanSeek: Number.isFinite(v.duration) && v.duration > 0,
+          SubtitleStreamIndex: activeSubtitleIndexRef.current,
+        })
+        .catch(() => {});
     };
 
     const finalizeStop = (played: boolean) => {
+      const currentTicks = jellyfinSecondsToTicks(v.currentTime);
+      if (currentTicks > 0) {
+        onPositionSaveRef.current?.(played ? 0 : currentTicks);
+      }
       if (jellyfinStoppedRef.current) return;
       const base = basePayload();
       if (!base) return;
       jellyfinStoppedRef.current = true;
       activeJellyfinSessionRef.current = null;
-      const currentTicks = jellyfinSecondsToTicks(v.currentTime);
-      void jellyfinClient.reportPlaybackStopped({
-        ...base,
-        PositionTicks: currentTicks,
-        Played: played,
-      });
+      void jellyfinClient
+        .reportPlaybackStopped({
+          ...base,
+          PositionTicks: currentTicks,
+          Played: played,
+        })
+        .catch(() => {});
 
       if (played) {
-        void jellyfinClient.markPlayedItem(base.ItemId);
+        void jellyfinClient.markPlayedItem(base.ItemId).catch(() => {});
       } else if (currentTicks > 0) {
-        void jellyfinClient.updateItemUserData(base.ItemId, {
-          PlaybackPositionTicks: currentTicks,
-          Played: false,
-        });
+        void jellyfinClient
+          .updateItemUserData(base.ItemId, {
+            PlaybackPositionTicks: currentTicks,
+            Played: false,
+          })
+          .catch(() => {});
       }
     };
 
@@ -1708,13 +1733,18 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
       const currentTicks = jellyfinSecondsToTicks(v.currentTime);
       jellyfinLastPositionTicksRef.current = currentTicks;
       jellyfinLastProgressAtRef.current = Date.now();
+      if (currentTicks > 0) {
+        onPositionSaveRef.current?.(currentTicks);
+      }
       sendProgress();
       const s = getSession();
       if (s.ok && s.itemId) {
-        void jellyfinClient.updateItemUserData(s.itemId, {
-          PlaybackPositionTicks: currentTicks,
-          Played: false,
-        });
+        void jellyfinClient
+          .updateItemUserData(s.itemId, {
+            PlaybackPositionTicks: currentTicks,
+            Played: false,
+          })
+          .catch(() => {});
       }
     };
 
@@ -1994,6 +2024,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
   };
 
   const handleSurfacePointerDown = (e: RPointerEvent<HTMLDivElement>) => {
+    lastPointerTypeRef.current = e.pointerType;
     if (!hasStarted || e.button > 0) return;
     wasHoldSpeedingRef.current = false;
     if (holdSpeedTimerRef.current) clearTimeout(holdSpeedTimerRef.current);
@@ -2024,6 +2055,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
   };
 
   const handleInteractionTap = (e: RPointerEvent<HTMLDivElement>) => {
+    lastPointerTypeRef.current = e.pointerType;
     if (!hasStarted || e.button > 0) return;
 
     if (holdSpeedTimerRef.current) {
@@ -2038,6 +2070,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
     }
 
     const region = getTapRegion(e);
+    const isMouse = e.pointerType === "mouse";
 
     // If skip ripple is already active on this side, accumulate another 10s immediately on single tap!
     if (
@@ -2051,7 +2084,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
       }
       lastTapRegionRef.current = null;
       triggerSkipWithFeedback(region === "left" ? -10 : 10);
-      resetHideTimer();
+      if (isMouse) resetHideTimer();
       return;
     }
 
@@ -2067,13 +2100,12 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
       } else {
         void toggleFullscreen();
       }
-      resetHideTimer();
+      if (isMouse) resetHideTimer();
       return;
     }
 
     if (tapTimerRef.current) clearTimeout(tapTimerRef.current);
     lastTapRegionRef.current = region;
-    const isMouse = e.pointerType === "mouse";
 
     tapTimerRef.current = setTimeout(() => {
       if (showSettings || showSubtitleMenu || showShortcutsModal) {
@@ -2084,11 +2116,11 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
         togglePlay();
         resetHideTimer();
       } else {
-        setShowControls((prev) => {
-          const next = !prev;
-          if (next) resetHideTimer();
-          return next;
-        });
+        if (hideTimer.current) {
+          clearTimeout(hideTimer.current);
+          hideTimer.current = null;
+        }
+        setShowControls((prev) => !prev);
       }
       tapTimerRef.current = null;
       lastTapRegionRef.current = null;
@@ -2108,8 +2140,13 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
         ["--subtitle-font-size" as string]: SUBTITLE_SIZE_VALUES[subtitleSize],
       }}
       className={`relative select-none bg-black overflow-hidden shadow-2xl ${containerClasses}`}
-      onMouseMove={resetHideTimer}
-      onMouseLeave={() => {
+      onPointerMove={(e) => {
+        if (e.pointerType !== "mouse") return;
+        lastPointerTypeRef.current = "mouse";
+        resetHideTimer();
+      }}
+      onPointerLeave={(e) => {
+        if (e.pointerType !== "mouse") return;
         clearHoldSpeed();
         if (playing) {
           setShowControls(false);
@@ -2458,37 +2495,6 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
             )}
         </AnimatePresence>
 
-        {/* ── Floating "Skip Opening (+85s)" Pill during first 3 minutes ── */}
-        <AnimatePresence>
-          {hasStarted &&
-            showControls &&
-            !useNativeControls &&
-            duration > 180 &&
-            currentTime >= 5 &&
-            currentTime <= 160 && (
-              <motion.div
-                initial={{ opacity: 0, x: 12 }}
-                animate={{ opacity: 1, x: 0 }}
-                exit={{ opacity: 0, x: 12 }}
-                transition={{ duration: 0.2 }}
-                className="absolute bottom-16 right-4 z-30"
-              >
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  onPress={() => {
-                    triggerSkipWithFeedback(85);
-                    resetHideTimer();
-                  }}
-                  className="bg-black/75 hover:bg-black/90 text-white border border-white/20 backdrop-blur-md rounded-xl px-3 py-1.5 text-xs font-semibold shadow-lg flex items-center gap-1.5 cursor-pointer"
-                >
-                  <MdFastForward className="size-4 text-accent" />
-                  Skip OP (+85s)
-                </Button>
-              </motion.div>
-            )}
-        </AnimatePresence>
-
         {/* ── Bottom controls overlay ── */}
         <AnimatePresence>
           {hasStarted && showControls && !useNativeControls && (
@@ -2755,26 +2761,6 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
                 </button>
 
                 <div className="flex-1" />
-
-                {/* Skip +85s quick button */}
-                {duration > 120 && (
-                  <Tooltip delay={400}>
-                    <Tooltip.Trigger>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onPress={() => triggerSkipWithFeedback(85)}
-                        className="text-white/80 hover:text-white hover:bg-white/10 rounded-lg px-2 h-8 text-[11px] font-semibold hidden md:inline-flex cursor-pointer"
-                        aria-label="Skip forward 85 seconds"
-                      >
-                        +85s
-                      </Button>
-                    </Tooltip.Trigger>
-                    <Tooltip.Content placement="top">
-                      Skip Opening (+85s)
-                    </Tooltip.Content>
-                  </Tooltip>
-                )}
 
                 {/* Screenshot button */}
                 <Tooltip delay={400}>

@@ -1,9 +1,11 @@
-import { useMemo, useEffect, useState, useCallback } from "react";
+import { useMemo, useEffect, useState, useCallback, useRef } from "react";
 import { DATA } from "@/data/data";
 import { Outlet, useNavigate, useParams } from "react-router";
 import { jellyfinClient, type JellyfinUser, type JellyfinItem } from "@/api/jellyfin";
 import type { Arc, Episode } from "@/typings";
 import { DataContext, type EpisodeProgressData, type ContinueWatchingTarget } from "./DataContext";
+import { offlineStorage } from "@/utils/offlineStorage";
+import { useDownloadsStore } from "@/hooks/useDownloads";
 
 const CONTINUE_KEY = "onepace:continueWatching";
 
@@ -53,6 +55,13 @@ export const DataProvider = () => {
   const [user, setUser] = useState<JellyfinUser | null>(readStoredUser);
   const [userDataMap, setUserDataMap] = useState<Record<string, EpisodeProgressData>>({});
   const navigate = useNavigate();
+  const arcRef = useRef<Arc | null>(arc);
+  arcRef.current = arc;
+  const offlineRevokeRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    void useDownloadsStore.getState().init();
+  }, []);
 
   useEffect(() => {
     const cachedUser = localStorage.getItem("user");
@@ -491,7 +500,15 @@ export const DataProvider = () => {
 
   // handle setting the episode when the episodeId changes
   useEffect(() => {
+    const cleanupOfflineUrls = () => {
+      if (offlineRevokeRef.current) {
+        offlineRevokeRef.current();
+        offlineRevokeRef.current = null;
+      }
+    };
+
     if (!episodeId || !arcId) {
+      cleanupOfflineUrls();
       setEpisode(null);
       setIsLoadingEpisode(false);
       return;
@@ -505,6 +522,7 @@ export const DataProvider = () => {
     );
 
     if (!targetArc || !baseEpisode) {
+      cleanupOfflineUrls();
       setEpisode(null);
       setIsLoadingEpisode(false);
       return;
@@ -515,9 +533,71 @@ export const DataProvider = () => {
 
     const fetchEpisode = async () => {
       try {
+        // 1. Check for a downloaded offline copy first (plays instantaneously & works offline)
+        const offlineBundle = await offlineStorage.loadEpisodeMedia(
+          parsedArcId,
+          parsedEpisodeId,
+        );
+
+        if (isCancelled) {
+          offlineBundle?.revoke();
+          return;
+        }
+
+        if (offlineBundle) {
+          cleanupOfflineUrls();
+          offlineRevokeRef.current = offlineBundle.revoke;
+
+          const currentArcSnapshot = arcRef.current;
+          const existingMeta =
+            currentArcSnapshot?.id === parsedArcId
+              ? currentArcSnapshot.episodes.find(
+                  (e) => e.id === parsedEpisodeId,
+                )?.metadata
+              : undefined;
+
+          const resolvedMeta: JellyfinItem = existingMeta ?? {
+            Id: offlineBundle.meta.jellyfinItemId,
+            Name: offlineBundle.meta.episodeTitle,
+            Type: "Episode",
+            RunTimeTicks: offlineBundle.meta.runtimeTicks,
+            UserData:
+              offlineBundle.meta.playbackPositionTicks !== undefined
+                ? {
+                    PlaybackPositionTicks:
+                      offlineBundle.meta.playbackPositionTicks,
+                    Played: false,
+                  }
+                : undefined,
+          };
+
+          setEpisode({
+            ...baseEpisode,
+            metadata: resolvedMeta,
+            video: {
+              url: offlineBundle.videoUrl,
+            },
+            subtitles: offlineBundle.subtitles,
+            offline: {
+              isOfflinePlayback: true,
+              posterUrl: offlineBundle.posterUrl,
+              sizeBytes: offlineBundle.meta.sizeBytes,
+              downloadedAt: offlineBundle.meta.downloadedAt,
+              playbackPositionTicks: offlineBundle.meta.playbackPositionTicks,
+            },
+          } as Episode);
+          setIsLoadingEpisode(false);
+          return;
+        }
+
+        // 2. Online streaming fallback via Jellyfin
+        cleanupOfflineUrls();
+
+        const currentArcSnapshot = arcRef.current;
         let meta =
-          arc?.id === parsedArcId
-            ? arc.episodes.find((e) => e.id === parsedEpisodeId)?.metadata
+          currentArcSnapshot?.id === parsedArcId
+            ? currentArcSnapshot.episodes.find((e) => e.id === parsedEpisodeId)
+                ?.metadata
             : undefined;
 
         let itemId = meta?.Id;
@@ -570,8 +650,9 @@ export const DataProvider = () => {
 
     return () => {
       isCancelled = true;
+      cleanupOfflineUrls();
     };
-  }, [arcId, episodeId, arc]);
+  }, [arcId, episodeId]);
 
   const nextArc = useMemo(() => {
     const currentArcId = arc?.id || parseInt(arcId || "0", 10);

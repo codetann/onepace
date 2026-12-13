@@ -1,5 +1,5 @@
 import { Button, Chip, Drawer, Tooltip } from "@heroui/react";
-import { useNavigate } from "react-router";
+import { useLocation, useNavigate } from "react-router";
 import {
   BiMenu,
   BiSun,
@@ -12,9 +12,15 @@ import {
   BiStar,
   BiRightArrowAlt,
   BiPlayCircle,
+  BiCloudDownload,
+  BiWifiOff,
+  BiLoaderAlt,
+  BiCheckCircle,
 } from "react-icons/bi";
 import { useState, useMemo, useCallback } from "react";
 import { useTheme } from "@/hooks";
+import { useDownloadsStore } from "@/hooks/useDownloads";
+import { getEpisodeDownloadKey } from "@/utils/offlineStorage";
 import { Accordion } from "@heroui/react";
 import { useDataContext } from "@/context";
 import { SettingsModal } from "../settings-modal";
@@ -44,11 +50,21 @@ export default function Layout({
 function Header() {
   const { theme, toggleTheme } = useTheme();
   const { user, getContinueWatchingTarget } = useDataContext();
+  const downloads = useDownloadsStore((s) => s.downloads);
+  const activeDownloads = useDownloadsStore((s) => s.activeDownloads);
+  const isOnline = useDownloadsStore((s) => s.isOnline);
   const [isOpen, setIsOpen] = useState(false);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const navigate = useNavigate();
+  const location = useLocation();
   const handleOpen = () => setIsOpen(true);
   const handleClose = () => setIsOpen(false);
+
+  const downloadedCount = Object.keys(downloads).length;
+  const activeCount = Object.values(activeDownloads).filter(
+    (d) => d.status !== "error",
+  ).length;
+  const isDownloadsPage = location.pathname === "/downloads";
 
   const handleContinueWatching = () => {
     const target = getContinueWatchingTarget();
@@ -79,6 +95,13 @@ function Header() {
         </div>
 
         <div className="flex items-center gap-2 flex-1 justify-end">
+          {!isOnline && (
+            <Chip size="sm" color="warning" className="gap-1 text-xs">
+              <BiWifiOff className="size-3.5" />
+              <span className="hidden sm:inline">Offline</span>
+            </Chip>
+          )}
+
           {user && (
             <Tooltip delay={300}>
               <Tooltip.Trigger>
@@ -99,10 +122,59 @@ function Header() {
             </Tooltip>
           )}
 
-          <Button isIconOnly variant="tertiary" onPress={toggleTheme}>
+          <Tooltip delay={300}>
+            <Tooltip.Trigger>
+              <Button
+                variant={isDownloadsPage ? "primary" : "tertiary"}
+                size="sm"
+                className="relative cursor-pointer flex items-center gap-1.5 text-xs font-medium px-2.5 h-8 rounded-lg"
+                onPress={() => navigate("/downloads")}
+                aria-label={`Offline Downloads (${downloadedCount} saved${activeCount > 0 ? `, ${activeCount} downloading` : ""})`}
+              >
+                {activeCount > 0 ? (
+                  <BiLoaderAlt className="size-4 animate-spin text-accent" />
+                ) : (
+                  <BiCloudDownload className="size-4" />
+                )}
+                <span className="hidden md:inline">Downloads</span>
+                {(downloadedCount > 0 || activeCount > 0) && (
+                  <span
+                    className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full leading-none tabular-nums ${
+                      isDownloadsPage
+                        ? "bg-white/20 text-white"
+                        : activeCount > 0
+                          ? "bg-accent text-accent-foreground"
+                          : "bg-default-200 dark:bg-white/15 text-foreground"
+                    }`}
+                  >
+                    {activeCount > 0 ? activeCount : downloadedCount}
+                  </span>
+                )}
+              </Button>
+            </Tooltip.Trigger>
+            <Tooltip.Content placement="bottom">
+              {activeCount > 0
+                ? `${activeCount} downloading · ${downloadedCount} saved offline`
+                : downloadedCount > 0
+                  ? `${downloadedCount} ${downloadedCount === 1 ? "episode" : "episodes"} saved offline`
+                  : "Manage offline downloads"}
+            </Tooltip.Content>
+          </Tooltip>
+
+          <Button
+            isIconOnly
+            variant="tertiary"
+            onPress={toggleTheme}
+            aria-label={`Switch to ${theme === "light" ? "dark" : "light"} theme`}
+          >
             {theme === "light" ? <BiSun /> : <BiMoon />}
           </Button>
-          <Button isIconOnly variant="tertiary" onPress={handleOpen}>
+          <Button
+            isIconOnly
+            variant="tertiary"
+            onPress={handleOpen}
+            aria-label="Open settings"
+          >
             <BiCog />
           </Button>
           <Drawer isOpen={isDrawerOpen} onOpenChange={setIsDrawerOpen}>
@@ -158,8 +230,16 @@ interface NavigationProps {
 function Navigation({ onNavigate }: NavigationProps) {
   const { arcs, isEpisodePlayed, toggleEpisodePlayed, isArcFinished, toggleArcPlayed } =
     useDataContext();
+  const downloads = useDownloadsStore((s) => s.downloads);
+  const activeDownloads = useDownloadsStore((s) => s.activeDownloads);
   const [openTab, setOpenTab] = useState<number | null>(null);
   const navigate = useNavigate();
+  const location = useLocation();
+  const downloadedCount = Object.keys(downloads).length;
+  const activeCount = Object.values(activeDownloads).filter(
+    (d) => d.status !== "error",
+  ).length;
+  const isDownloadsRoute = location.pathname === "/downloads";
   const handleNavigate = useCallback(
     (arcId: string, episodeId?: string) => {
       navigate(`/${arcId}${episodeId ? `/${episodeId}` : ""}`);
@@ -338,13 +418,21 @@ function Navigation({ onNavigate }: NavigationProps) {
                           }
                         >
                           <span
-                            className={`text-xs font-medium leading-relaxed break-words line-clamp-2 ${
+                            className={`text-xs font-medium leading-relaxed break-words line-clamp-2 flex-1 ${
                               epFinished ? "line-through opacity-70" : ""
                             }`}
                             title={episodeTitle}
                           >
                             {episodeTitle}
                           </span>
+                          {Boolean(
+                            downloads[getEpisodeDownloadKey(item.id, episode.id)],
+                          ) && (
+                            <BiCheckCircle
+                              className="size-3.5 text-emerald-500 shrink-0 ml-1"
+                              aria-label="Available offline"
+                            />
+                          )}
                         </Button>
                       </div>
                     );
@@ -358,6 +446,7 @@ function Navigation({ onNavigate }: NavigationProps) {
   }, [
     openTab,
     arcs,
+    downloads,
     isEpisodePlayed,
     toggleEpisodePlayed,
     isArcFinished,
@@ -370,8 +459,44 @@ function Navigation({ onNavigate }: NavigationProps) {
   return (
     <div
       id="accordion"
-      className="flex flex-col  justify-between overflow-y-auto"
+      className="flex flex-col justify-between overflow-y-auto"
     >
+      <div className="p-2 border-b border-default-100">
+        <button
+          type="button"
+          onClick={() => {
+            navigate("/downloads");
+            onNavigate?.();
+          }}
+          className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-sm font-medium cursor-pointer transition-colors ${
+            isDownloadsRoute
+              ? "bg-accent text-accent-foreground font-semibold"
+              : "text-foreground hover:bg-default/10"
+          }`}
+        >
+          <span className="flex items-center gap-2.5">
+            {activeCount > 0 ? (
+              <BiLoaderAlt className="size-4 animate-spin" />
+            ) : (
+              <BiCloudDownload className="size-4" />
+            )}
+            <span>Offline Downloads</span>
+          </span>
+          {(downloadedCount > 0 || activeCount > 0) && (
+            <span
+              className={`text-[11px] font-semibold px-2 py-0.5 rounded-full tabular-nums ${
+                isDownloadsRoute
+                  ? "bg-white/20 text-white"
+                  : "bg-default-200/80 dark:bg-white/10 text-muted"
+              }`}
+            >
+              {activeCount > 0
+                ? `${activeCount} active`
+                : downloadedCount}
+            </span>
+          )}
+        </button>
+      </div>
       <Accordion className="w-full h-full overflow-y-auto">
         {AccordionItems}
       </Accordion>

@@ -6,11 +6,16 @@ import {
   BiPlay,
   BiX,
   BiChevronDown,
+  BiDownload,
+  BiCheckCircle,
 } from "react-icons/bi";
 import { useNavigate, useParams } from "react-router";
 import { motion, AnimatePresence, type Variants } from "framer-motion";
 import { jellyfinClient } from "@/api/jellyfin";
 import { useDataContext } from "@/context";
+import { useDownloadsStore } from "@/hooks/useDownloads";
+import { getEpisodeDownloadKey } from "@/utils/offlineStorage";
+import { EpisodeDownloadButton } from "../download-button";
 import type { Arc, Episode } from "@/typings";
 
 const episodeListVariants: Variants = {
@@ -46,6 +51,10 @@ export default function Episodes({ data }: EpisodesProps) {
   const { episodeId } = useParams();
   const { isEpisodePlayed, getEpisodeProgress, isArcFinished, toggleArcPlayed } =
     useDataContext();
+  const downloads = useDownloadsStore((s) => s.downloads);
+  const activeDownloads = useDownloadsStore((s) => s.activeDownloads);
+  const isOnline = useDownloadsStore((s) => s.isOnline);
+  const downloadArc = useDownloadsStore((s) => s.downloadArc);
 
   if (!data) {
     return (
@@ -57,6 +66,14 @@ export default function Episodes({ data }: EpisodesProps) {
   }
 
   const isFinished = isArcFinished(data.id);
+  const downloadedCount = data.episodes.filter(
+    (ep) => Boolean(downloads[getEpisodeDownloadKey(data.id, ep.id)]),
+  ).length;
+  const activeCount = data.episodes.filter(
+    (ep) => Boolean(activeDownloads[getEpisodeDownloadKey(data.id, ep.id)]),
+  ).length;
+  const allDownloaded =
+    data.episodes.length > 0 && downloadedCount === data.episodes.length;
 
   const handleJumpToEpisode = (targetEpisodeId: string) => {
     const el =
@@ -72,6 +89,42 @@ export default function Episodes({ data }: EpisodesProps) {
       <div className="flex items-center gap-2 w-full justify-between flex-wrap pb-1">
         <h3 className="text-md font-semibold px-2">All Episodes</h3>
         <div className="flex items-center gap-2 flex-wrap">
+          <Button
+            size="sm"
+            variant="ghost"
+            isDisabled={!isOnline || allDownloaded || activeCount > 0}
+            className={`text-xs h-7 px-2.5 rounded-lg flex items-center gap-1.5 cursor-pointer transition-colors ${
+              allDownloaded
+                ? "text-emerald-500"
+                : "text-muted hover:text-accent hover:bg-accent/10"
+            }`}
+            onPress={() => void downloadArc(data)}
+            aria-label={
+              allDownloaded
+                ? `All ${data.episodes.length} episodes in ${data.title} are downloaded`
+                : `Download all episodes in ${data.title} for offline viewing`
+            }
+          >
+            {allDownloaded ? (
+              <>
+                <BiCheckCircle className="size-4" />
+                All Downloaded
+              </>
+            ) : activeCount > 0 ? (
+              <>
+                <BiDownload className="size-4 animate-bounce" />
+                Downloading ({downloadedCount}/{data.episodes.length})
+              </>
+            ) : (
+              <>
+                <BiDownload className="size-4" />
+                {downloadedCount > 0
+                  ? `Download Remaining (${data.episodes.length - downloadedCount})`
+                  : "Download Season"}
+              </>
+            )}
+          </Button>
+
           <Button
             size="sm"
             variant="ghost"
@@ -120,6 +173,7 @@ export default function Episodes({ data }: EpisodesProps) {
           return (
             <EpisodeCard
               key={`arc-${data.id}-ep-${episode.id}`}
+              arc={data}
               arcId={data.id.toString()}
               arcTitle={data.title}
               episode={episode}
@@ -232,6 +286,7 @@ function EpisodeThumbnail({
 }
 
 interface EpisodeCardProps {
+  arc: Arc;
   arcId: string;
   arcTitle: string;
   episode: Episode;
@@ -242,6 +297,7 @@ interface EpisodeCardProps {
 }
 
 function EpisodeCard({
+  arc,
   arcId,
   arcTitle,
   episode,
@@ -367,6 +423,10 @@ function EpisodeCard({
               {calculatedPercent}% watched
             </Chip>
           )}
+
+          <div className="ml-auto">
+            <EpisodeDownloadButton arc={arc} episode={episode} variant="compact" />
+          </div>
         </div>
 
         <p className="text-muted text-sm max-w-4xl leading-relaxed transition-colors duration-200 group-hover:text-default-700 dark:group-hover:text-zinc-300">
