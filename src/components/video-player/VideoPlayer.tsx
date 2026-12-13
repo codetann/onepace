@@ -897,9 +897,6 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
 
   // ── Volume ────────────────────────────────────────────────────────────────
 
-  const volumeBarRef = useRef<HTMLDivElement>(null);
-  const [isDraggingVolume, setIsDraggingVolume] = useState(false);
-
   const handleVolumeChange = useCallback(
     (val: number, showFeedback = false) => {
       const v = videoRef.current;
@@ -927,55 +924,6 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
     },
     [triggerHudToast],
   );
-
-  const updateVolumeFromPointer = useCallback(
-    (clientX: number) => {
-      if (!volumeBarRef.current) return;
-      const rect = volumeBarRef.current.getBoundingClientRect();
-      if (rect.width <= 0) return;
-      const raw = (clientX - rect.left) / rect.width;
-      handleVolumeChange(raw);
-    },
-    [handleVolumeChange],
-  );
-
-  const onVolumePointerDown = (e: RPointerEvent<HTMLDivElement>) => {
-    e.stopPropagation();
-    e.preventDefault();
-    try {
-      e.currentTarget.setPointerCapture(e.pointerId);
-    } catch {
-      /* ignore */
-    }
-    setIsDraggingVolume(true);
-    updateVolumeFromPointer(e.clientX);
-  };
-
-  const onVolumePointerMove = (e: RPointerEvent<HTMLDivElement>) => {
-    if (isDraggingVolume) {
-      e.stopPropagation();
-      updateVolumeFromPointer(e.clientX);
-    }
-  };
-
-  const onVolumePointerUp = (e: RPointerEvent<HTMLDivElement>) => {
-    if (isDraggingVolume) {
-      e.stopPropagation();
-      setIsDraggingVolume(false);
-      try {
-        e.currentTarget.releasePointerCapture(e.pointerId);
-      } catch {
-        /* ignore */
-      }
-    }
-  };
-
-  const onVolumeWheel = (e: React.WheelEvent<HTMLDivElement>) => {
-    e.stopPropagation();
-    const current = muted ? 0 : volume;
-    const delta = e.deltaY < 0 ? 0.05 : -0.05;
-    handleVolumeChange(current + delta, true);
-  };
 
   const toggleMute = useCallback(() => {
     const v = videoRef.current;
@@ -2503,7 +2451,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: 6 }}
               transition={{ duration: 0.2 }}
-              className="absolute z-30 bottom-0 inset-x-0 bg-gradient-to-t from-black/85 via-black/45 to-transparent px-4 pt-10 pb-3"
+              className="absolute z-30 bottom-0 inset-x-0 bg-gradient-to-t from-black/85 via-black/45 to-transparent px-2.5 sm:px-4 pt-10 pb-2.5 sm:pb-3"
             >
               {/* ── Seekable timeline with Live Frame & Subtitle Hover Preview ── */}
               <div
@@ -2613,154 +2561,90 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
                 />
               </div>
 
-              {/* ── Button / slider row ── */}
-              <div className="flex items-center gap-1">
-                {/* Play / Pause */}
-                <Tooltip delay={400}>
-                  <Tooltip.Trigger>
-                    <Button
-                      variant="ghost"
-                      isIconOnly
-                      size="sm"
-                      onPress={togglePlay}
-                      className="text-white hover:bg-white/10 rounded-lg cursor-pointer"
-                      aria-label={playing ? "Pause" : "Play"}
-                    >
-                      {playing ? <PauseIcon /> : <PlayIcon />}
-                    </Button>
-                  </Tooltip.Trigger>
-                  <Tooltip.Content placement="top">
-                    {playing ? "Pause (K)" : "Play (K)"}
-                  </Tooltip.Content>
-                </Tooltip>
-
-                {/* Rewind 10s */}
-                <Tooltip delay={400}>
-                  <Tooltip.Trigger>
-                    <Button
-                      variant="ghost"
-                      isIconOnly
-                      size="sm"
-                      onPress={() => triggerSkipWithFeedback(-10)}
-                      className="text-white hover:bg-white/10 rounded-lg cursor-pointer"
-                      aria-label="Rewind 10 seconds"
-                    >
-                      <MdReplay10 className="size-5" />
-                    </Button>
-                  </Tooltip.Trigger>
-                  <Tooltip.Content placement="top">
-                    Rewind 10s (←)
-                  </Tooltip.Content>
-                </Tooltip>
-
-                {/* Forward 10s */}
-                <Tooltip delay={400}>
-                  <Tooltip.Trigger>
-                    <Button
-                      variant="ghost"
-                      isIconOnly
-                      size="sm"
-                      onPress={() => triggerSkipWithFeedback(10)}
-                      className="text-white hover:bg-white/10 rounded-lg cursor-pointer"
-                      aria-label="Forward 10 seconds"
-                    >
-                      <MdForward10 className="size-5" />
-                    </Button>
-                  </Tooltip.Trigger>
-                  <Tooltip.Content placement="top">
-                    Forward 10s (→)
-                  </Tooltip.Content>
-                </Tooltip>
-
-                {/* Next Episode button (when available) */}
-                {onNextEpisode && (
+              {/* ── Button row: left playback/time group + right utility/display group ── */}
+              <div className="flex items-center justify-between gap-1 sm:gap-2">
+                <div className="flex items-center gap-0.5 sm:gap-1 min-w-0">
+                  {/* Play / Pause */}
                   <Tooltip delay={400}>
                     <Tooltip.Trigger>
                       <Button
                         variant="ghost"
                         isIconOnly
                         size="sm"
-                        onPress={handleTriggerNext}
-                        className="text-white hover:bg-white/10 rounded-lg cursor-pointer hidden sm:inline-flex"
-                        aria-label="Next episode"
+                        onPress={togglePlay}
+                        className="text-white hover:bg-white/10 rounded-lg cursor-pointer shrink-0"
+                        aria-label={playing ? "Pause" : "Play"}
                       >
-                        <MdSkipNext className="size-5" />
+                        {playing ? <PauseIcon /> : <PlayIcon />}
                       </Button>
                     </Tooltip.Trigger>
                     <Tooltip.Content placement="top">
-                      {nextEpisodeTitle
-                        ? `Next: ${nextEpisodeTitle}`
-                        : "Next Episode"}
+                      {playing ? "Pause (K)" : "Play (K)"}
                     </Tooltip.Content>
                   </Tooltip>
-                )}
 
-                {/* Mute toggle */}
-                <Tooltip delay={400}>
-                  <Tooltip.Trigger>
-                    <Button
-                      variant="ghost"
-                      isIconOnly
-                      size="sm"
-                      onPress={toggleMute}
-                      className="text-white hover:bg-white/10 rounded-lg cursor-pointer"
-                      aria-label={muted || volume === 0 ? "Unmute" : "Mute"}
-                    >
-                      <VolumeIcon muted={muted} vol={volume} />
-                    </Button>
-                  </Tooltip.Trigger>
-                  <Tooltip.Content placement="top">
-                    {muted || volume === 0 ? "Unmute (M)" : "Mute (M)"}
-                  </Tooltip.Content>
-                </Tooltip>
+                  {/* Next Episode button (when available) */}
+                  {onNextEpisode && (
+                    <Tooltip delay={400}>
+                      <Tooltip.Trigger>
+                        <Button
+                          variant="ghost"
+                          isIconOnly
+                          size="sm"
+                          onPress={handleTriggerNext}
+                          className="text-white hover:bg-white/10 rounded-lg cursor-pointer hidden sm:inline-flex shrink-0"
+                          aria-label="Next episode"
+                        >
+                          <MdSkipNext className="size-5" />
+                        </Button>
+                      </Tooltip.Trigger>
+                      <Tooltip.Content placement="top">
+                        {nextEpisodeTitle
+                          ? `Next: ${nextEpisodeTitle}`
+                          : "Next Episode"}
+                      </Tooltip.Content>
+                    </Tooltip>
+                  )}
 
-                {/* Volume Slider */}
-                <div
-                  data-volume-control
-                  className="group/vol mx-1 flex items-center py-2 cursor-pointer select-none"
-                  onWheel={onVolumeWheel}
-                  title={`Volume: ${Math.round((muted ? 0 : volume) * 100)}%`}
-                >
-                  <div
-                    ref={volumeBarRef}
-                    onPointerDown={onVolumePointerDown}
-                    onPointerMove={onVolumePointerMove}
-                    onPointerUp={onVolumePointerUp}
-                    onPointerCancel={onVolumePointerUp}
-                    className="w-16 sm:w-22 h-6 flex items-center touch-none relative"
+                  {/* Mute toggle */}
+                  <Tooltip delay={400}>
+                    <Tooltip.Trigger>
+                      <Button
+                        variant="ghost"
+                        isIconOnly
+                        size="sm"
+                        onPress={toggleMute}
+                        className="text-white hover:bg-white/10 rounded-lg cursor-pointer shrink-0"
+                        aria-label={muted || volume === 0 ? "Unmute" : "Mute"}
+                      >
+                        <VolumeIcon muted={muted} vol={volume} />
+                      </Button>
+                    </Tooltip.Trigger>
+                    <Tooltip.Content placement="top">
+                      {muted || volume === 0 ? "Unmute (M)" : "Mute (M)"}
+                    </Tooltip.Content>
+                  </Tooltip>
+
+                  {/* Clickable Timestamp (toggles total duration vs remaining & finish time) */}
+                  <button
+                    type="button"
+                    onClick={() => setShowRemainingTime((prev) => !prev)}
+                    className="text-white/85 hover:text-white text-[11px] sm:text-xs tabular-nums px-1 sm:px-1.5 py-0.5 rounded hover:bg-white/10 transition-colors shrink-0 cursor-pointer whitespace-nowrap"
+                    title="Click to toggle remaining time"
                   >
-                    <div className="w-full h-1.5 rounded-full bg-white/30 group-hover/vol:h-2 transition-all relative overflow-hidden">
-                      <div
-                        className="h-full bg-white rounded-full transition-[width] duration-75"
-                        style={{ width: `${(muted ? 0 : volume) * 100}%` }}
-                      />
-                    </div>
-                    <div
-                      className="absolute size-3 rounded-full bg-white shadow-md top-1/2 -translate-y-1/2 -translate-x-1/2 pointer-events-none group-hover/vol:scale-110 transition-transform"
-                      style={{ left: `${(muted ? 0 : volume) * 100}%` }}
-                    />
-                  </div>
+                    {fmt(displayTime)}{" "}
+                    <span className="text-white/50">
+                      /{" "}
+                      {showRemainingTime
+                        ? `-${fmt(Math.max(0, duration - displayTime))}${
+                            finishClockTime ? ` • Ends ${finishClockTime}` : ""
+                          }`
+                        : fmt(duration)}
+                    </span>
+                  </button>
                 </div>
 
-                {/* Clickable Timestamp (toggles total duration vs remaining & finish time) */}
-                <button
-                  type="button"
-                  onClick={() => setShowRemainingTime((prev) => !prev)}
-                  className="text-white/80 hover:text-white text-xs tabular-nums ml-1 px-1.5 py-0.5 rounded hover:bg-white/10 transition-colors shrink-0 cursor-pointer"
-                  title="Click to toggle remaining time"
-                >
-                  {fmt(displayTime)}{" "}
-                  <span className="text-white/45">
-                    /{" "}
-                    {showRemainingTime
-                      ? `-${fmt(Math.max(0, duration - displayTime))}${
-                          finishClockTime ? ` • Ends ${finishClockTime}` : ""
-                        }`
-                      : fmt(duration)}
-                  </span>
-                </button>
-
-                <div className="flex-1" />
+                <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
 
                 {/* Screenshot button */}
                 <Tooltip delay={400}>
@@ -3170,10 +3054,11 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
                       <FullscreenIcon active={fullscreen} />
                     </Button>
                   </Tooltip.Trigger>
-                  <Tooltip.Content placement="top">
-                    {fullscreen ? "Exit fullscreen (F)" : "Fullscreen (F)"}
-                  </Tooltip.Content>
-                </Tooltip>
+                    <Tooltip.Content placement="top">
+                      {fullscreen ? "Exit fullscreen (F)" : "Fullscreen (F)"}
+                    </Tooltip.Content>
+                  </Tooltip>
+                </div>
               </div>
             </motion.div>
           )}
