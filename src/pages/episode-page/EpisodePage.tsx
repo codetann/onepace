@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from "react";
 import { EpisodeDownloadButton, Episodes, Layout, VideoPlayer } from "@/components";
 import { Breadcrumbs, Button, Chip, Spinner } from "@heroui/react";
 import {
@@ -37,6 +38,28 @@ export default function EpisodePage() {
 
   const parsedArcId = parseInt(arcId || "0", 10);
   const parsedEpisodeId = parseInt(episodeId || "0", 10);
+  const episodeKey = `${parsedArcId}-${parsedEpisodeId}`;
+
+  const [loadingObservedForKey, setLoadingObservedForKey] = useState<string | null>(
+    null,
+  );
+  const lastReadyMediaRef = useRef<{
+    src: string;
+    playbackInfo: NonNullable<Episode["video"]>["info"];
+    jellyfinItemId?: string;
+    subtitles?: Episode["subtitles"];
+    title: string;
+    subtitle: string;
+    initialPlaybackPositionTicks?: number;
+    poster?: string;
+    onPositionSave?: (ticks: number) => void;
+  } | null>(null);
+
+  useEffect(() => {
+    if (isLoadingEpisode) {
+      setLoadingObservedForKey(episodeKey);
+    }
+  }, [isLoadingEpisode, episodeKey]);
 
   const targetArc = DATA.arcs.find((a) => a.id === parsedArcId) as Arc | undefined;
   const targetEpisode = targetArc?.episodes.find((e) => e.id === parsedEpisodeId) as Episode | undefined;
@@ -113,10 +136,15 @@ export default function EpisodePage() {
   }
 
   const isVideoReady = Boolean(
-    episode &&
+    !isLoadingEpisode &&
+      episode &&
       episode.id === parsedEpisodeId &&
       episode.video?.url,
   );
+
+  const isWaitingForEpisodeFetch =
+    !isVideoReady &&
+    (isLoadingEpisode || loadingObservedForKey !== episodeKey);
 
   const isWatched = Boolean(
     currentEpisode.metadata?.UserData?.Played ??
@@ -124,10 +152,44 @@ export default function EpisodePage() {
   );
   const isOfflinePlayback = Boolean(episode?.offline?.isOfflinePlayback);
 
+  if (isVideoReady && episode) {
+    lastReadyMediaRef.current = {
+      src: episode.video?.url || "",
+      playbackInfo: episode.video?.info,
+      jellyfinItemId: episode.metadata?.Id,
+      subtitles: episode.subtitles,
+      title: currentEpisodeTitle,
+      subtitle: currentArc.title,
+      initialPlaybackPositionTicks:
+        episode.metadata?.UserData?.PlaybackPositionTicks ??
+        episode.offline?.playbackPositionTicks,
+      poster: episode.offline?.posterUrl
+        ? episode.offline.posterUrl
+        : episode.metadata?.Id
+          ? jellyfinClient.getItemImageUrl(episode.metadata.Id)
+          : undefined,
+      onPositionSave: isOfflinePlayback
+        ? (ticks) => {
+            void offlineStorage.updatePlaybackPosition(
+              currentArc.id,
+              currentEpisode.id,
+              ticks,
+            );
+          }
+        : undefined,
+    };
+  }
+
+  const activePlayerMedia =
+    isVideoReady && episode
+      ? lastReadyMediaRef.current
+      : isOnline || isWaitingForEpisodeFetch
+        ? lastReadyMediaRef.current
+        : null;
+
   return (
     <Layout>
       <motion.div
-        key={`episode-page-${currentArc.id}-${currentEpisode.id}`}
         initial={{ opacity: 0, y: 16 }}
         animate={{ opacity: 1, y: 0 }}
         exit={{ opacity: 0, y: -16 }}
@@ -169,42 +231,26 @@ export default function EpisodePage() {
             transition={{ duration: 0.4, delay: 0.08 }}
             className="border-default-100 bg-default-50 relative z-0 w-full overflow-hidden rounded-xl border shadow-sm"
           >
-            {isVideoReady && episode ? (
+            {activePlayerMedia ? (
               <VideoPlayer
-                key={`${currentArc.id}-${currentEpisode.id}`}
-                src={episode.video?.url || ""}
-                playbackInfo={episode.video?.info}
-                jellyfinItemId={episode.metadata?.Id}
-                subtitles={episode.subtitles}
-                title={currentEpisodeTitle}
-                subtitle={currentArc.title}
+                src={activePlayerMedia.src}
+                playbackInfo={activePlayerMedia.playbackInfo}
+                jellyfinItemId={activePlayerMedia.jellyfinItemId}
+                subtitles={activePlayerMedia.subtitles}
+                title={activePlayerMedia.title}
+                subtitle={activePlayerMedia.subtitle}
                 autoPlay
+                isLoading={!isVideoReady}
+                loadingMessage={`Loading ${currentEpisodeTitle}...`}
                 initialPlaybackPositionTicks={
-                  episode.metadata?.UserData?.PlaybackPositionTicks ??
-                  episode.offline?.playbackPositionTicks
+                  activePlayerMedia.initialPlaybackPositionTicks
                 }
-                poster={
-                  episode.offline?.posterUrl
-                    ? episode.offline.posterUrl
-                    : episode.metadata?.Id
-                      ? jellyfinClient.getItemImageUrl(episode.metadata.Id)
-                      : undefined
-                }
-                onPositionSave={
-                  isOfflinePlayback
-                    ? (ticks) => {
-                        void offlineStorage.updatePlaybackPosition(
-                          currentArc.id,
-                          currentEpisode.id,
-                          ticks,
-                        );
-                      }
-                    : undefined
-                }
+                poster={activePlayerMedia.poster}
+                onPositionSave={activePlayerMedia.onPositionSave}
                 onNextEpisode={nextTargetTitle ? handleNextEpisode : undefined}
                 nextEpisodeTitle={nextTargetTitle}
               />
-            ) : !isOnline && !isLoadingEpisode ? (
+            ) : !isOnline && !isWaitingForEpisodeFetch ? (
               <div className="relative w-full aspect-video bg-zinc-950 flex flex-col items-center justify-center gap-3 px-6 text-center">
                 <BiWifiOff className="size-10 text-warning" />
                 <p className="text-white text-base font-semibold">

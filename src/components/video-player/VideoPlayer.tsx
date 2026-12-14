@@ -6,8 +6,7 @@
  * - Double-tap / double-click left or right to skip -10s / +10s (with cumulative multi-tap ripple)
  * - Horizontal scroll (trackpad two-finger swipe, Shift+Wheel, or wheel on timeline) to scrub smoothly
  * - Press-and-hold (pointer or Spacebar) for temporary 2× playback speed
- * - Quick -10s, +10s, +85s (Skip OP), and Next Episode controls
- * - High-resolution video frame screenshot capture
+ * - Quick -10s, +10s, and Next Episode controls
  * - Frame-by-frame stepping (, and .) while paused
  * - Clickable timestamp to toggle remaining time & estimated finish time
  * - Comprehensive keyboard shortcuts with interactive '?' cheat-sheet overlay
@@ -48,7 +47,6 @@ import {
 } from "react-icons/bi";
 import {
   MdAirplay,
-  MdCameraAlt,
   MdCast,
   MdCastConnected,
   MdFastForward,
@@ -189,7 +187,13 @@ export interface VideoPlayerProps {
   subtitles?: SubtitleTrackInfo[];
   /** Optional callback to persist playback position locally (e.g. for offline episodes). */
   onPositionSave?: (positionTicks: number) => void;
+  /** When true, displays a loading overlay inside the player (preserving fullscreen across episodes). */
+  isLoading?: boolean;
+  /** Optional status label shown during the loading overlay. */
+  loadingMessage?: string;
 }
+
+const CONTROLS_AUTO_HIDE_MS = 7000;
 
 interface SkipFeedbackState {
   side: "left" | "right";
@@ -227,10 +231,18 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
   nextEpisodeTitle,
   subtitles,
   onPositionSave,
+  isLoading = false,
+  loadingMessage,
 }) => {
   const jellyfinMediaSourceId = playbackInfo?.MediaSources?.[0]?.Id;
   const onPositionSaveRef = useRef(onPositionSave);
   onPositionSaveRef.current = onPositionSave;
+  const onNextEpisodeRef = useRef(onNextEpisode);
+  onNextEpisodeRef.current = onNextEpisode;
+  const autoPlayRef = useRef(autoPlay);
+  autoPlayRef.current = autoPlay;
+  const isLoadingRef = useRef(isLoading);
+  isLoadingRef.current = isLoading;
 
   const videoRef = useRef<WebKitVideoElement>(null);
   const previewVideoRef = useRef<HTMLVideoElement>(null);
@@ -270,11 +282,12 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
   const [hasStarted, setHasStarted] = useState(autoPlay);
   const [showCenterFlash, setShowCenterFlash] = useState(false);
   const [playbackRate, setPlaybackRate] = useState(1);
+  const playbackRateRef = useRef(playbackRate);
+  playbackRateRef.current = playbackRate;
   const [showSettings, setShowSettings] = useState(false);
   const [showShortcutsModal, setShowShortcutsModal] = useState(false);
   const [pipActive, setPipActive] = useState(false);
   const [showRemainingTime, setShowRemainingTime] = useState(false);
-  const [shutterFlash, setShutterFlash] = useState(false);
 
   // Double-tap / skip ripple feedback state
   const [skipFeedback, setSkipFeedback] = useState<SkipFeedbackState | null>(
@@ -309,6 +322,8 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
   // Timeline hover preview state
   const timelineRef = useRef<HTMLDivElement>(null);
   const [isDraggingTimeline, setIsDraggingTimeline] = useState(false);
+  const isDraggingTimelineRef = useRef(isDraggingTimeline);
+  isDraggingTimelineRef.current = isDraggingTimeline;
   const [dragTime, setDragTime] = useState<number | null>(null);
   const [hoverTime, setHoverTime] = useState<number | null>(null);
   const [hoverPct, setHoverPct] = useState<number>(0);
@@ -558,19 +573,43 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
   }, [useNativeControls]);
 
   const [isNextCancelled, setIsNextCancelled] = useState(false);
+  const isNextCancelledRef = useRef(isNextCancelled);
+  isNextCancelledRef.current = isNextCancelled;
   const nextTriggeredRef = useRef(false);
 
   useEffect(() => {
     setIsNextCancelled(false);
     nextTriggeredRef.current = false;
+    setCurrentTime(0);
+    setDuration(0);
+    setBuffered(0);
+    setShowSettings(false);
+    setShowSubtitleMenu(false);
+    setHoverTime(null);
+    setSkipFeedback(null);
+    setWheelScrub(null);
+    setShowControls(true);
     previewCacheRef.current.clear();
     setPreviewDataUrl(null);
+    setPreviewCueText(null);
     isPreviewSeekingRef.current = false;
     desiredPreviewBucketRef.current = null;
     if (autoPlay) {
       setHasStarted(true);
     }
   }, [src, jellyfinItemId, autoPlay]);
+
+  useEffect(() => {
+    if (isLoading) {
+      const v = videoRef.current;
+      if (v && !v.paused) {
+        v.pause();
+      }
+      setIsBuffering(false);
+      setShowSettings(false);
+      setShowSubtitleMenu(false);
+    }
+  }, [isLoading]);
 
   // ── Preview Frame Extractor (Hover & Scrub Thumbnail) ──────────────────────
 
@@ -770,32 +809,6 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
     },
     [seekBy, triggerHudToast],
   );
-
-  const captureScreenshot = useCallback(() => {
-    const v = videoRef.current;
-    if (!v || v.videoWidth === 0 || v.videoHeight === 0) return;
-    try {
-      const canvas = document.createElement("canvas");
-      canvas.width = v.videoWidth;
-      canvas.height = v.videoHeight;
-      const ctx = canvas.getContext("2d");
-      if (!ctx) return;
-      ctx.drawImage(v, 0, 0, canvas.width, canvas.height);
-      const dataUrl = canvas.toDataURL("image/png");
-      const link = document.createElement("a");
-      const safeTitle = (title || "One-Pace").replace(/[^a-z0-9-_ ]/gi, "");
-      const timeStamp = fmt(v.currentTime).replace(/:/g, "-");
-      link.download = `${safeTitle}-${timeStamp}.png`;
-      link.href = dataUrl;
-      link.click();
-
-      setShutterFlash(true);
-      setTimeout(() => setShutterFlash(false), 250);
-      triggerHudToast("Screenshot Saved", `${v.videoWidth}×${v.videoHeight}`);
-    } catch {
-      triggerHudToast("Screenshot unavailable");
-    }
-  }, [title, triggerHudToast]);
 
   const tryApplyPendingResume = useCallback(() => {
     const v = videoRef.current;
@@ -1226,22 +1239,58 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
 
   // ── Auto-hide controls ────────────────────────────────────────────────────
 
-  const resetHideTimer = useCallback(() => {
-    setShowControls(true);
+  const clearHideTimer = useCallback(() => {
     if (hideTimer.current) {
       clearTimeout(hideTimer.current);
       hideTimer.current = null;
     }
-    // On touch devices, controls stay visible until the user taps again.
-    if (!hasStarted || lastPointerTypeRef.current !== "mouse") return;
+  }, []);
+
+  const scheduleHideTimer = useCallback(() => {
+    clearHideTimer();
+    if (!hasStarted || isLoadingRef.current) return;
     hideTimer.current = setTimeout(() => {
-      if (videoRef.current && !videoRef.current.paused) {
+      if (
+        videoRef.current &&
+        !videoRef.current.paused &&
+        !isDraggingTimelineRef.current
+      ) {
         setShowControls(false);
         setShowSettings(false);
         setShowSubtitleMenu(false);
       }
-    }, 3000);
-  }, [hasStarted]);
+    }, CONTROLS_AUTO_HIDE_MS);
+  }, [clearHideTimer, hasStarted]);
+
+  const resetHideTimer = useCallback(() => {
+    setShowControls(true);
+    scheduleHideTimer();
+  }, [scheduleHideTimer]);
+
+  useEffect(() => {
+    if (
+      showControls &&
+      playing &&
+      hasStarted &&
+      !isLoading &&
+      !isDraggingTimeline
+    ) {
+      scheduleHideTimer();
+    } else {
+      clearHideTimer();
+    }
+    return () => {
+      clearHideTimer();
+    };
+  }, [
+    showControls,
+    playing,
+    hasStarted,
+    isLoading,
+    isDraggingTimeline,
+    scheduleHideTimer,
+    clearHideTimer,
+  ]);
 
   // ── Horizontal Scroll / Trackpad Scrubbing ────────────────────────────────
 
@@ -1427,12 +1476,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
         case "P": {
           e.preventDefault();
           void togglePictureInPicture();
-          break;
-        }
-        case "s":
-        case "S": {
-          e.preventDefault();
-          captureScreenshot();
+          resetHideTimer();
           break;
         }
         case ",":
@@ -1521,7 +1565,6 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
     applySubtitleTrack,
     triggerHudToast,
     togglePictureInPicture,
-    captureScreenshot,
     stepFrame,
     applyRate,
     handleSeek,
@@ -1716,14 +1759,15 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
       sendProgress();
 
       if (
-        onNextEpisode &&
-        !isNextCancelled &&
+        !isLoadingRef.current &&
+        onNextEpisodeRef.current &&
+        !isNextCancelledRef.current &&
         !nextTriggeredRef.current &&
         v.duration > 15 &&
         v.duration - v.currentTime <= 0.4
       ) {
         nextTriggeredRef.current = true;
-        onNextEpisode();
+        onNextEpisodeRef.current();
       }
     };
 
@@ -1739,20 +1783,27 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
     const onEnded = () => {
       jellyfinLastProgressAtRef.current = Date.now();
       finalizeStop(true);
-      if (onNextEpisode && !isNextCancelled && !nextTriggeredRef.current) {
+      if (
+        !isLoadingRef.current &&
+        onNextEpisodeRef.current &&
+        !isNextCancelledRef.current &&
+        !nextTriggeredRef.current
+      ) {
         nextTriggeredRef.current = true;
-        onNextEpisode();
+        onNextEpisodeRef.current();
       }
     };
 
     const onLoaded = () => {
       setDuration(v.duration);
+      v.playbackRate = playbackRateRef.current;
       tryApplyPendingResume();
     };
     const onCanPlay = () => {
       setIsBuffering(false);
+      v.playbackRate = playbackRateRef.current;
       tryApplyPendingResume();
-      if (autoPlay && v.paused) {
+      if (autoPlayRef.current && !isLoadingRef.current && v.paused) {
         v.play().catch(() => {
           v.muted = true;
           setMuted(true);
@@ -1939,7 +1990,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
     duration > 15 &&
     timeLeft <= 10 &&
     timeLeft >= 0;
-  const showNextPopup = isWithinNextWindow && !isNextCancelled;
+  const showNextPopup = !isLoading && isWithinNextWindow && !isNextCancelled;
   const secondsLeft = Math.max(0, Math.ceil(timeLeft));
 
   const handleTriggerNext = useCallback(() => {
@@ -2124,7 +2175,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
         >
           {availableSubtitles.map((track) => (
             <track
-              key={track.id}
+              key={`${jellyfinItemId || src}-${track.id}`}
               kind="subtitles"
               label={track.label}
               srcLang={track.language || "und"}
@@ -2148,16 +2199,21 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
           />
         )}
 
-        {/* ── Screenshot Shutter Flash ── */}
+        {/* ── Episode Transition Loading Overlay (preserves fullscreen) ── */}
         <AnimatePresence>
-          {shutterFlash && (
+          {isLoading && (
             <motion.div
-              initial={{ opacity: 0.85 }}
-              animate={{ opacity: 0 }}
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              transition={{ duration: 0.25 }}
-              className="absolute inset-0 z-50 bg-white pointer-events-none"
-            />
+              transition={{ duration: 0.15 }}
+              className="absolute inset-0 z-40 flex flex-col items-center justify-center gap-3 bg-zinc-950/90 backdrop-blur-sm"
+            >
+              <Spinner size="lg" color="accent" />
+              <p className="text-white/75 text-sm font-medium animate-pulse">
+                {loadingMessage || (title ? `Loading ${title}...` : "Loading...")}
+              </p>
+            </motion.div>
           )}
         </AnimatePresence>
 
@@ -2354,6 +2410,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
         <AnimatePresence>
           {hasStarted &&
             showControls &&
+            !isLoading &&
             !useNativeControls &&
             !wheelScrub &&
             !showShortcutsModal && (
@@ -2362,6 +2419,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
                 animate={{ opacity: 1, scale: 1 }}
                 exit={{ opacity: 0, scale: 0.92 }}
                 transition={{ duration: 0.15 }}
+                onPointerDownCapture={resetHideTimer}
                 className="absolute inset-0 z-20 flex items-center justify-center gap-6 sm:gap-10 pointer-events-none"
               >
                 <Button
@@ -2445,12 +2503,14 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
 
         {/* ── Bottom controls overlay ── */}
         <AnimatePresence>
-          {hasStarted && showControls && !useNativeControls && (
+          {hasStarted && showControls && !isLoading && !useNativeControls && (
             <motion.div
               initial={{ opacity: 0, y: 6 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: 6 }}
               transition={{ duration: 0.2 }}
+              onPointerDownCapture={resetHideTimer}
+              onKeyDownCapture={resetHideTimer}
               className="absolute z-30 bottom-0 inset-x-0 bg-gradient-to-t from-black/85 via-black/45 to-transparent px-2.5 sm:px-4 pt-10 pb-2.5 sm:pb-3"
             >
               {/* ── Seekable timeline with Live Frame & Subtitle Hover Preview ── */}
@@ -2645,25 +2705,6 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
                 </div>
 
                 <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
-
-                {/* Screenshot button */}
-                <Tooltip delay={400}>
-                  <Tooltip.Trigger>
-                    <Button
-                      variant="ghost"
-                      isIconOnly
-                      size="sm"
-                      onPress={captureScreenshot}
-                      className="text-white hover:bg-white/10 rounded-lg hidden sm:inline-flex cursor-pointer"
-                      aria-label="Take screenshot"
-                    >
-                      <MdCameraAlt className="size-4" />
-                    </Button>
-                  </Tooltip.Trigger>
-                  <Tooltip.Content placement="top">
-                    Screenshot (S)
-                  </Tooltip.Content>
-                </Tooltip>
 
                 {/* AirPlay */}
                 {isAirPlayAvailable ? (
@@ -3108,7 +3149,6 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
                     ["Fullscreen", "F / Dbl-Tap Center"],
                     ["Subtitles On/Off", "C"],
                     ["Frame Step", ", / . (Paused)"],
-                    ["Screenshot", "S"],
                     ["Jump 0%–90%", "0 – 9"],
                   ].map(([label, shortcut]) => (
                     <div
